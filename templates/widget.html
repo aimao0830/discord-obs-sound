@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OBS Widget</title>
+  <style>
+    html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
+    #stage { width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; }
+    img, video { max-width: 100%; max-height: 100%; object-fit: contain; }
+    .media-item { opacity: 1; }
+    .fade-out {
+      animation-name: fadeOutAnim;
+      animation-timing-function: ease;
+      animation-fill-mode: forwards;
+    }
+    @keyframes fadeOutAnim {
+      from { opacity: 1; }
+      to { opacity: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div id="stage"></div>
+  <script>
+    const stage = document.getElementById("stage");
+    let lastEventId = null;
+    let clearTimer = null;
+    let fadeStartTimer = null;
+
+    function clearStage() {
+      while (stage.firstChild) {
+        stage.removeChild(stage.firstChild);
+      }
+      if (clearTimer) {
+        clearTimeout(clearTimer);
+        clearTimer = null;
+      }
+      if (fadeStartTimer) {
+        clearTimeout(fadeStartTimer);
+        fadeStartTimer = null;
+      }
+    }
+
+    function fadeOutAndClear(durationMs = 400) {
+      const mediaEl = stage.firstElementChild;
+      if (!mediaEl) {
+        clearStage();
+        return;
+      }
+      mediaEl.style.animationDuration = `${durationMs}ms`;
+      mediaEl.classList.add("fade-out");
+      window.setTimeout(() => clearStage(), durationMs);
+    }
+
+    function renderEvent(event) {
+      clearStage();
+      const {
+        media_type: mediaType,
+        media_source: mediaSource,
+        duration_seconds: durationSeconds,
+      } = event;
+      if (!mediaType || !mediaSource) {
+        return;
+      }
+
+      let mediaElement = null;
+
+      if (mediaType === "image") {
+        const img = document.createElement("img");
+        img.src = mediaSource;
+        mediaElement = img;
+      }
+
+      if (mediaType === "video") {
+        const video = document.createElement("video");
+        video.src = mediaSource;
+        video.autoplay = true;
+        video.controls = false;
+        video.playsInline = true;
+        // 沒有設定 duration 時，影片播完淡出清除
+        video.addEventListener("ended", () => fadeOutAndClear(400), { once: true });
+        mediaElement = video;
+      }
+
+      if (mediaType === "audio") {
+        const audio = document.createElement("audio");
+        audio.src = mediaSource;
+        audio.autoplay = true;
+        audio.controls = false;
+        // 沒有設定 duration 時，音訊播完淡出清除
+        audio.addEventListener("ended", () => fadeOutAndClear(400), { once: true });
+        mediaElement = audio;
+      }
+
+      if (!mediaElement) {
+        return;
+      }
+      mediaElement.classList.add("media-item");
+      stage.appendChild(mediaElement);
+
+      const durationMs = Number(durationSeconds || 0) * 1000;
+      if (durationMs > 0) {
+        const fadeDurationMs = 400;
+        const fadeStartInMs = Math.max(0, durationMs - fadeDurationMs);
+        const actualFadeMs = Math.min(fadeDurationMs, durationMs);
+
+        fadeStartTimer = setTimeout(() => {
+          fadeOutAndClear(actualFadeMs);
+        }, fadeStartInMs);
+      }
+    }
+
+    async function pollEvent() {
+      try {
+        const response = await fetch("/api/current-event", { cache: "no-store" });
+        if (!response.ok) {
+          return;
+        }
+        const event = await response.json();
+        if (!event.event_id || event.event_id === lastEventId) {
+          return;
+        }
+        lastEventId = event.event_id;
+        renderEvent(event);
+      } catch (_) {
+        // 保持輪詢不中斷
+      }
+    }
+
+    setInterval(pollEvent, 800);
+    pollEvent();
+  </script>
+</body>
+</html>
